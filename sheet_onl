@@ -125,29 +125,27 @@ function parsePrice(value) {
 }
 
 // ===================== КЭШИРОВАНИЕ ТОКЕНОВ =====================
-const tokenCache = {};
 
 /**
  * Получение токена с кэшированием
  */
 function getCachedToken(clientType = 'TUF') {
   const cacheKey = `${clientType}_token`;
-  const now = Date.now();
+  const cache = CacheService.getScriptCache();
   
-  // Проверяем наличие валидного токена в кэше (50 минут)
-  if (tokenCache[cacheKey] && tokenCache[cacheKey].expires > now) {
+  const cachedToken = cache.get(cacheKey);
+
+  // Проверяем наличие валидного токена в кэше
+  if (cachedToken) {
     Logger.log(`Используем кэшированный токен для ${clientType}`);
-    return tokenCache[cacheKey].token;
+    return cachedToken;
   }
   
   // Получаем новый токен
   const token = getOnlinerTokenRaw(clientType);
   
-  // Сохраняем в кэш
-  tokenCache[cacheKey] = {
-    token: token,
-    expires: now + (50 * 60 * 1000) // 50 минут
-  };
+  // Сохраняем в кэш (на 50 минут = 3000 секунд)
+  cache.put(cacheKey, token, 3000);
   
   Logger.log(`Новый токен получен и кэширован для ${clientType}`);
   return token;
@@ -246,17 +244,29 @@ function insertDataOptimized(sheet, positions, order, source, paymentType, start
       ? order.delivery.price.amount.replace('.', ',')
       : '0,00';
 
+    const contactName = order.contact?.name || '';
+    const contactPhone = order.contact?.phone || '';
+
+    let address = '';
+    if (order.delivery?.city && order.delivery?.address) {
+      address = `${order.delivery.city}, ${order.delivery.address}`;
+    } else if (order.delivery?.city) {
+      address = order.delivery.city;
+    } else if (order.delivery?.address) {
+      address = order.delivery.address;
+    }
+
     cols[1].push(['Заказан']);  // 👈 СТОЛБЕЦ A - СТАТУС
     cols[5].push([order.key]);
     cols[9].push([source]);
-    cols[12].push([p.product.full_name]);
-    cols[14].push([order.contact.name]);
-    cols[15].push([order.contact.phone]);
-    cols[16].push([`${order.delivery.city}, ${order.delivery.address}`]);
+    cols[12].push([p.product?.full_name || '']);
+    cols[14].push([contactName]);
+    cols[15].push([contactPhone]);
+    cols[16].push([address]);
     cols[17].push([paymentType]);
-    cols[20].push([p.position_price.amount.replace('.', ',')]);
+    cols[20].push([p.position_price?.amount ? p.position_price.amount.replace('.', ',') : '']);
     cols[21].push([delivery]);
-    cols[35].push([p.warranty]);
+    cols[35].push([p.warranty || '']);
   });
 
   writeColumnsSafe(sheet, startRow, cols);
@@ -570,7 +580,11 @@ function createPrintDocuments() {
       return;
     }
     
-    const rows = selectedRange.getValues();
+    const startRow = selectedRange.getRow();
+    const numRows = selectedRange.getNumRows();
+    const lastCol = sheet.getLastColumn();
+    const rows = sheet.getRange(startRow, 1, numRows, lastCol).getValues();
+
     const modelsSummary = [];
     
     rows.forEach((row, index) => {
@@ -892,7 +906,11 @@ function copyOrdersToWarrantySheet() {
       return;
     }
     
-    const data = selectedRange.getValues();
+    const startRow = selectedRange.getRow();
+    const numRows = selectedRange.getNumRows();
+    const lastCol = sourceSheet.getLastColumn();
+    const data = sourceSheet.getRange(startRow, 1, numRows, lastCol).getValues();
+
     if (data.length === 0) {
       SpreadsheetApp.getUi().alert('Информация', 'Нет данных для копирования.', SpreadsheetApp.getUi().ButtonSet.OK);
       return;
@@ -1211,8 +1229,8 @@ function generateKP() {
   for (let i = 0; i < (values["Товар"] || []).length; i++) {
     if (values["Товар"][i]) {
 
-      let qty = Number(values["кол"][i]) || 0;
-      let price = Number(values["цена"][i]) || 0;
+      let qty = Number(values["кол"]?.[i]) || 0;
+      let price = Number(values["цена"]?.[i]) || 0;
 
       let sum = qty * price;
       let vat = sum * 0.2;
@@ -1220,7 +1238,7 @@ function generateKP() {
 
       items.push({
         name: values["Товар"][i],
-        unit: values["шт"][i] || "шт",
+        unit: values["шт"]?.[i] || "шт",
         qty,
         price,
         sum,
@@ -1443,5 +1461,4 @@ function generalMenu(ui) {
 function onOpen(){
   const ui = SpreadsheetApp.getUi();
   generalMenu(ui);
-  bot(ui);
 }
